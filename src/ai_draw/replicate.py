@@ -93,8 +93,9 @@ def run_generation(client, model_id, system_prompt, prompt, output_path,
 @click.option("--guidance-scale", "-g", type=float, default=None, envvar="REPLICATE_GUIDANCE_SCALE", help="Guidance scale (prompt adherence). Supported by SeedDream and similar models.")
 @click.option("--negative-prompt", "-n", type=str, default=None, envvar="REPLICATE_NEGATIVE_PROMPT", help="Negative prompt (what to exclude). Supported by SeedDream and similar models.")
 @click.option("--system-prompt-file", "-p", envvar="REPLICATE_SYSTEM_PROMPT_FILE", type=click.Path(exists=True), help="Path to a text file that replaces the built-in system prompt.")
+@click.option("--upscale-only", is_flag=True, default=False, help="Skip generation; upscale already-existing output images only. Requires --width and/or --height.")
 def main(api_key, input_yaml, output_dir, model, aspect_ratio, width, height,
-         upscaler_model, reference_images, guidance_scale, negative_prompt, system_prompt_file):
+         upscaler_model, reference_images, guidance_scale, negative_prompt, system_prompt_file, upscale_only):
     """Generate images using the Replicate API from a YAML prompt file."""
     # Env var delivers a single comma-separated string; split it into individual paths.
     if len(reference_images) == 1 and "," in reference_images[0]:
@@ -134,25 +135,29 @@ def main(api_key, input_yaml, output_dir, model, aspect_ratio, width, height,
             nl=False,
         )
 
-        gen_cost = run_generation(
-            client, current_model, system_prompt,
-            item.get("prompt"), final_output_path, current_ratio,
-            current_width, current_height, all_refs,
-            current_guidance, current_negative,
-        )
-        total_cost += gen_cost
+        if upscale_only:
+            if not os.path.exists(final_output_path):
+                click.secho(f" [skip: not found]", fg="yellow")
+                continue
+        else:
+            gen_cost = run_generation(
+                client, current_model, system_prompt,
+                item.get("prompt"), final_output_path, current_ratio,
+                current_width, current_height, all_refs,
+                current_guidance, current_negative,
+            )
+            total_cost += gen_cost
+            if gen_cost > 0:
+                click.secho(f" [~{gen_cost:.3f}$]", fg="cyan", nl=False)
 
-        if gen_cost > 0:
-            click.secho(f" [~{gen_cost:.3f}$]", fg="cyan", nl=False)
-
-            if current_upscaler and (current_width or current_height):
-                upscale_cost = run_upscale(
-                    api_key, current_upscaler, final_output_path,
-                    current_width, current_height,
-                )
-                total_cost += upscale_cost
-                if upscale_cost > 0:
-                    click.secho(f" [+~{upscale_cost:.3f}$]", fg="cyan", nl=False)
+        if current_upscaler and (current_width or current_height) and os.path.exists(final_output_path):
+            upscale_cost = run_upscale(
+                api_key, current_upscaler, final_output_path,
+                current_width, current_height,
+            )
+            total_cost += upscale_cost
+            if upscale_cost > 0:
+                click.secho(f" [+~{upscale_cost:.3f}$]", fg="cyan", nl=False)
 
         click.echo("")
 
