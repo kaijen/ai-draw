@@ -5,6 +5,7 @@ load_dotenv(find_dotenv(usecwd=True))
 
 import click
 import yaml
+from PIL import Image
 from google import genai
 from google.genai import types
 
@@ -26,6 +27,40 @@ def _image_part(path: str) -> types.Part:
         data = f.read()
     mime = "image/png" if path.lower().endswith(".png") else "image/jpeg"
     return types.Part.from_bytes(data=data, mime_type=mime)
+
+
+_IMAGE_EXTS = (".jpg", ".jpeg", ".png")
+
+_PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+
+
+def _ext_for_data(data: bytes) -> str:
+    """Return the file extension matching raw image bytes (Gemini returns JPEG)."""
+    return ".png" if data[:8] == _PNG_MAGIC else ".jpg"
+
+
+def _find_existing(base: str) -> str | None:
+    """Return an already-generated image for the given base path (without extension)."""
+    for ext in _IMAGE_EXTS:
+        candidate = base + ext
+        if os.path.exists(candidate):
+            return candidate
+    return None
+
+
+def _to_jpeg(path: str) -> str:
+    """Convert the image at path to JPEG, returning the (possibly renamed) .jpg path.
+
+    Keeps the whole pipeline consistent: the upscaler returns PNG, which is
+    re-encoded to JPEG so generated and upscaled files share the .jpg format.
+    """
+    target = os.path.splitext(path)[0] + ".jpg"
+    with Image.open(path) as img:
+        rgb = img.convert("RGB")
+    rgb.save(target, format="JPEG", quality=95)
+    if target != path:
+        os.remove(path)
+    return target
 
 
 def _blob_repr(data: bytes) -> str:
@@ -84,9 +119,11 @@ def run_generation(client, model_name, system_instruction, prompt, output_path,
                    reference_images: list[str] | None = None,
                    aspect_ratio: str = "16:9", temp: float = 0.3,
                    allow_text: bool = False, debug: bool = False):
-    if os.path.exists(output_path):
-        click.secho(f"   Skipping: {os.path.basename(output_path)}", fg="yellow")
-        return 0.0
+    base = os.path.splitext(output_path)[0]
+    existing = _find_existing(base)
+    if existing:
+        click.secho(f"   Skipping: {os.path.basename(existing)}", fg="yellow")
+        return 0.0, existing
 
     safe_makedirs(output_path)
 
@@ -132,12 +169,13 @@ def run_generation(client, model_name, system_instruction, prompt, output_path,
         if response.candidates:
             for part in response.candidates[0].content.parts:
                 if hasattr(part, "inline_data") and part.inline_data:
-                    with open(output_path, "wb") as f:
+                    actual_path = base + _ext_for_data(part.inline_data.data)
+                    with open(actual_path, "wb") as f:
                         f.write(part.inline_data.data)
-                    return PRICE_PER_IMAGE
+                    return PRICE_PER_IMAGE, actual_path
     except Exception as e:
         click.secho(f"   Error: {e}", fg="red")
-    return 0.0
+    return 0.0, None
 
 
 @click.command()
@@ -154,8 +192,9 @@ def run_generation(client, model_name, system_instruction, prompt, output_path,
 @click.option("--reference-images", "-R", multiple=True, type=str, envvar="GEMINI_REFERENCE_IMAGES", help="Global reference images for style consistency (repeatable; env var: comma-separated paths).")
 @click.option("--system-prompt-file", "-p", envvar="GEMINI_SYSTEM_PROMPT_FILE", type=click.Path(exists=True), help="Path to a text file that replaces the built-in system prompt.")
 @click.option("--debug", is_flag=True, default=False, help="Print raw API request and response (binary blobs truncated).")
+@click.option("--upscale-only", is_flag=True, default=False, help="Skip generation; upscale already-existing output images only. Requires --width and/or --height.")
 def main(api_key, input_yaml, output_dir, global_temp, model, aspect_ratio,
-         width, height, upscaler_model, upscaler_token, reference_images, system_prompt_file, debug):
+         width, height, upscaler_model, upscaler_token, reference_images, system_prompt_file, debug, upscale_only):
     """Generate images using the Gemini API from a YAML prompt file."""
     if len(reference_images) == 1 and "," in reference_images[0]:
         reference_images = [p.strip() for p in reference_images[0].split(",")]
@@ -181,6 +220,7 @@ def main(api_key, input_yaml, output_dir, global_temp, model, aspect_ratio,
         current_upscaler = item.get("upscaler_model", upscaler_model)
         filename = item.get("filename") or f"image_{i:03d}.png"
         final_output_path = os.path.join(output_dir, filename)
+        base_output = os.path.splitext(final_output_path)[0]
 
         local_refs = [os.path.join(yaml_dir, r) for r in item.get("reference_images", [])]
         all_refs = list(reference_images) + local_refs
@@ -190,26 +230,34 @@ def main(api_key, input_yaml, output_dir, global_temp, model, aspect_ratio,
             nl=False,
         )
 
-        cost = run_generation(
-            client, model, system_instruction, item.get("prompt"),
-            final_output_path, all_refs, current_ratio,
-            item.get("temperature", global_temp),
-            item.get("allow_text", False),
-            debug=debug,
-        )
+        if upscale_only:
+            actual_path = _find_existing(base_output)
+            if not actual_path:
+                click.secho(f" [skip: not found]", fg="yellow")
+                continue
+        else:
+            cost, actual_path = run_generation(
+                client, model, system_instruction, item.get("prompt"),
+                final_output_path, all_refs, current_ratio,
+                item.get("temperature", global_temp),
+                item.get("allow_text", False),
+                debug=debug,
+            )
+            if cost > 0:
+                click.secho(f" [~{cost:.4f}$]", fg="cyan", nl=False)
+                total_cost += cost
 
-        if cost > 0:
-            click.secho(f" [~{cost:.4f}$]", fg="cyan", nl=False)
-            total_cost += cost
-
-            if upscaler_token and current_upscaler and (current_width or current_height):
-                upscale_cost = run_upscale(
-                    upscaler_token, current_upscaler, final_output_path,
-                    current_width, current_height,
-                )
-                total_cost += upscale_cost
-                if upscale_cost > 0:
-                    click.secho(f" [+~{upscale_cost:.3f}$]", fg="cyan", nl=False)
+        if (upscaler_token and current_upscaler and (current_width or current_height)
+                and actual_path and os.path.exists(actual_path)):
+            upscale_cost = run_upscale(
+                upscaler_token, current_upscaler, actual_path,
+                current_width, current_height,
+            )
+            total_cost += upscale_cost
+            if upscale_cost > 0:
+                # Upscaler returns PNG; convert back to JPEG for a consistent format
+                actual_path = _to_jpeg(actual_path)
+                click.secho(f" [+~{upscale_cost:.3f}$]", fg="cyan", nl=False)
 
         click.echo("")
 
