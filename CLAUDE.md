@@ -114,6 +114,7 @@ justfile  — recipes: build, push, release, gemini-draw, or-draw
 - Uses `client.models.generate_content()` with `response_modalities=["IMAGE", "TEXT"]`
 - System prompt passed via `GenerateContentConfig.system_instruction`
 - Output resolution is fixed by the model (~1360×768 for most Gemini image models)
+- **Output format is JPEG**: the Gemini image API returns JPEG bytes, so the file extension is derived from the actual image content (magic bytes), not from the YAML `filename`. A YAML `filename` ending in `.png` therefore yields a `.jpg` file. The upscaler returns PNG, which is re-encoded back to JPEG so generated and upscaled files share the same `.jpg` format. The skip/idempotency check matches the base name against any of `.jpg`/`.jpeg`/`.png`.
 - `--aspect-ratio` is a text hint to the model, not an API parameter
 - **Upscaling pipeline**: same as replicate-draw; requires `REPLICATE_API_TOKEN` / `--upscaler-token` in env
 - **`--width` / `--height`**: trigger upscaling via Replicate when the generated image is smaller than the target
