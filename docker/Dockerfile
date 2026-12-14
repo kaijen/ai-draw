@@ -12,9 +12,9 @@ RUN apt-get update && apt-get install -y \
 # Build context is the project root (see docker-compose.yml).
 # VERSION is passed as a build arg so hatch-vcs can resolve the version without
 # a .git directory being present in the build context.
-ARG VERSION=dev
+ARG VERSION=0.0.0.dev0
 ENV SETUPTOOLS_SCM_PRETEND_VERSION=${VERSION}
-COPY pyproject.toml .
+COPY pyproject.toml README.md ./
 COPY src/ src/
 RUN pip install --no-cache-dir .
 
