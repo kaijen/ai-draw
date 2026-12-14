@@ -18,19 +18,46 @@ GEMINI_MODEL = "gemini-nano-banana-3"
 
 IMAGE_SIZES = ("1K", "2K", "4K", "8K")
 
-# USD per generated image (paid tier, standard), by model and image_size.
-# Source: Gemini API pricing page, December 2026.
-PRICES = {
-    "gemini-nano-banana-3":   {"1K": 0.0336, "2K": 0.0504, "4K": 0.113, "8K": 0.3402},
-    "gemini-nano-banana-2.1": {"1K": 0.0336, "2K": 0.0504, "4K": 0.113},
-    "gemini-3-pro-image":     {"1K": 0.134, "2K": 0.134, "4K": 0.24},
-    "gemini-3.1-flash-image": {"1K": 0.067, "2K": 0.101, "4K": 0.151},
+# USD per 1M tokens (paid tier, standard): input, text + thinking output, image output.
+# Source: Gemini API pricing page, December 2026. Costs are computed from the token
+# counts the API reports for each request; models not listed get no cost figure.
+TOKEN_PRICES = {
+    "gemini-nano-banana-3":        (1.50, 7.50, 30.00),
+    "gemini-nano-banana-2.1":      (1.50, 7.50, 30.00),
+    "gemini-3.1-flash-image":      (0.50, 3.00, 60.00),
+    "gemini-3.1-flash-lite-image": (0.25, 1.50, 30.00),
+    "gemini-3-pro-image":          (2.00, 12.00, 120.00),
 }
-DEFAULT_PRICE = 0.04  # fallback for models or sizes not listed above
+
+TOKEN_KINDS = ("input", "thinking", "text", "image")
 
 
-def _price(model: str, image_size: str) -> float:
-    return PRICES.get(model.removeprefix("models/"), {}).get(image_size, DEFAULT_PRICE)
+def _usage_tokens(response) -> dict[str, int]:
+    """Split the reported token usage into input, thinking, text and image output."""
+    um = response.usage_metadata
+    if not um:
+        return {}
+    image = sum(
+        d.token_count or 0
+        for d in (um.candidates_tokens_details or [])
+        if getattr(d.modality, "value", d.modality) == "IMAGE"
+    )
+    return {
+        "input": um.prompt_token_count or 0,
+        "thinking": um.thoughts_token_count or 0,
+        "text": max((um.candidates_token_count or 0) - image, 0),
+        "image": image,
+    }
+
+
+def _token_costs(model: str, tokens: dict[str, int]) -> dict[str, float] | None:
+    """Return USD per token kind, or None if the model has no known prices."""
+    prices = TOKEN_PRICES.get(model.removeprefix("models/"))
+    if not prices:
+        return None
+    p_in, p_text, p_image = prices
+    rate = {"input": p_in, "thinking": p_text, "text": p_text, "image": p_image}
+    return {k: tokens.get(k, 0) * rate[k] / 1_000_000 for k in TOKEN_KINDS}
 
 
 STYLE_REFERENCE_INTRO = (
@@ -147,7 +174,7 @@ def run_generation(client, model_name, system_instruction, prompt, output_path,
     existing = _find_existing(base)
     if existing:
         click.secho(f"   Skipping: {os.path.basename(existing)}", fg="yellow")
-        return 0.0, existing
+        return None, existing
 
     safe_makedirs(output_path)
 
@@ -199,16 +226,19 @@ def run_generation(client, model_name, system_instruction, prompt, output_path,
         )
         if debug:
             _debug_response(response)
+        # Tokens are billed even if the response carries no image
+        tokens = _usage_tokens(response)
         if response.candidates:
             for part in response.candidates[0].content.parts:
                 if hasattr(part, "inline_data") and part.inline_data:
                     actual_path = base + _ext_for_data(part.inline_data.data)
                     with open(actual_path, "wb") as f:
                         f.write(part.inline_data.data)
-                    return _price(model_name, image_size), actual_path
+                    return tokens, actual_path
+        return tokens, None
     except Exception as e:
         click.secho(f"   Error: {e}", fg="red")
-    return 0.0, None
+    return None, None
 
 
 @click.command()
@@ -245,7 +275,9 @@ def main(api_key, input_yaml, output_dir, global_temp, model, aspect_ratio, imag
         data = yaml.safe_load(f)
 
     yaml_dir = os.path.dirname(os.path.abspath(input_yaml))
-    total_cost = 0.0
+    total_tokens = dict.fromkeys(TOKEN_KINDS, 0)
+    requests = 0
+    upscale_total = 0.0
 
     for i, item in enumerate(data.get("images", [])):
         current_ratio = item.get("aspect_ratio", aspect_ratio)
@@ -270,7 +302,7 @@ def main(api_key, input_yaml, output_dir, global_temp, model, aspect_ratio, imag
                 click.secho(f" [skip: not found]", fg="yellow")
                 continue
         else:
-            cost, actual_path = run_generation(
+            tokens, actual_path = run_generation(
                 client, model, system_instruction, item.get("prompt"),
                 final_output_path, all_refs, current_ratio,
                 item.get("temperature", global_temp),
@@ -278,9 +310,11 @@ def main(api_key, input_yaml, output_dir, global_temp, model, aspect_ratio, imag
                 item.get("image_size", image_size),
                 debug=debug,
             )
-            if cost > 0:
-                click.secho(f" [~{cost:.4f}$]", fg="cyan", nl=False)
-                total_cost += cost
+            if tokens:
+                requests += 1
+                for k in TOKEN_KINDS:
+                    total_tokens[k] += tokens.get(k, 0)
+                click.secho(f" [{_format_request_cost(model, tokens)}]", fg="cyan", nl=False)
 
         if (upscaler_token and current_upscaler and (current_width or current_height)
                 and actual_path and os.path.exists(actual_path)):
@@ -288,7 +322,7 @@ def main(api_key, input_yaml, output_dir, global_temp, model, aspect_ratio, imag
                 upscaler_token, current_upscaler, actual_path,
                 current_width, current_height,
             )
-            total_cost += upscale_cost
+            upscale_total += upscale_cost
             if upscale_cost > 0:
                 # Upscaler returns PNG; convert back to JPEG for a consistent format
                 actual_path = _to_jpeg(actual_path)
@@ -296,6 +330,38 @@ def main(api_key, input_yaml, output_dir, global_temp, model, aspect_ratio, imag
 
         click.echo("")
 
-    click.echo("-" * 40)
-    click.secho(f"Estimated total cost: {total_cost:.4f}$", fg="green", bold=True)
-    click.echo("-" * 40)
+    _print_cost_summary(model, requests, total_tokens, upscale_total)
+
+
+_TOKEN_LABELS = {"input": "in", "thinking": "think", "text": "text", "image": "img"}
+
+
+def _format_request_cost(model: str, tokens: dict[str, int]) -> str:
+    """One-line cost of a single request, e.g. '0.0421$ · in 3698 · think 357 · img 1120 tok'."""
+    counts = " · ".join(
+        f"{_TOKEN_LABELS[k]} {tokens[k]}" for k in TOKEN_KINDS if tokens.get(k)
+    )
+    costs = _token_costs(model, tokens)
+    if costs is None:
+        return f"{counts} tok, no price for {model}"
+    return f"{sum(costs.values()):.4f}$ · {counts} tok"
+
+
+def _print_cost_summary(model: str, requests: int, tokens: dict[str, int],
+                        upscale_total: float) -> None:
+    click.echo("-" * 48)
+    costs = _token_costs(model, tokens)
+    click.echo(f"{model}: {requests} request(s), cost from reported token usage")
+    for k in TOKEN_KINDS:
+        if tokens[k] or k != "text":
+            cost = f"{costs[k]:9.4f}$" if costs else "        n/a"
+            click.echo(f"  {k:<9}{tokens[k]:>9} tok {cost}")
+    if upscale_total:
+        click.echo(f"  upscaling (Replicate, estimate) {upscale_total:9.4f}$")
+    if costs is None and requests:
+        click.secho(f"Total: unknown, no token prices for {model} (add it to TOKEN_PRICES)",
+                    fg="yellow", bold=True)
+    else:
+        gemini_total = sum(costs.values()) if costs else 0.0
+        click.secho(f"Total: {gemini_total + upscale_total:.4f}$", fg="green", bold=True)
+    click.echo("-" * 48)
