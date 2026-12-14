@@ -85,7 +85,7 @@ src/ai_draw/
   replicate.py    — Replicate backend + CLI entry point
 docker/
   Dockerfile          — image build definition (context: project root)
-  docker-compose.yml  — defines gemini-draw and or-draw services (uses ghcr.io image)
+  docker-compose.yml  — defines gemini-draw and replicate-draw services (uses ghcr.io image)
 examples/
   .env.example            — copy to workspace/.env and fill in keys
   SYSTEM_PROMPT.md        — default system prompt (overridable via -p)
@@ -93,7 +93,7 @@ examples/
   shell/
     .bashrc.sample         — Bash wrapper (sources docker compose)
     gemini-draw.ps1.sample — PowerShell wrapper (sources docker compose)
-justfile  — recipes: build, push, release, gemini-draw, or-draw
+justfile  — recipes: build, push, release, gemini-draw, replicate-draw
 ```
 
 ## Key Constants

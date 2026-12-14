@@ -12,7 +12,7 @@ services:
     working_dir: /app/data
     entrypoint: ["gemini-draw"]
 
-  or-draw:
+  replicate-draw:
     build:
       context: ..
       dockerfile: docker/Dockerfile
@@ -23,4 +23,4 @@ services:
     volumes:
       - ..:/app/data
     working_dir: /app/data
-    entrypoint: ["or-draw"]
+    entrypoint: ["replicate-draw"]
