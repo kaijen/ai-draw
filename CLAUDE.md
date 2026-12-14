@@ -51,6 +51,7 @@ Copy `examples/.env.example` to `.env` and fill in your API keys. The tools auto
 |---|---|---|
 | `GEMINI_API_KEY` | `gemini-draw` | required |
 | `GEMINI_MODEL` | `gemini-draw` | override default model |
+| `GEMINI_IMAGE_SIZE` | `gemini-draw` | native output resolution (1K/2K/4K/8K) |
 | `GEMINI_SYSTEM_PROMPT_FILE` | `gemini-draw` | path to custom system prompt |
 | `GEMINI_REFERENCE_IMAGES` | `gemini-draw` | comma-separated global reference image paths |
 | `REPLICATE_API_TOKEN` | `replicate-draw`, `gemini-draw` (upscaler) | required |
@@ -100,7 +101,8 @@ justfile  — recipes: build, push, release, gemini-draw, or-draw
 | Constant | File | Purpose |
 |---|---|---|
 | `GEMINI_MODEL` | `gemini.py` | Default Gemini model ID |
-| `PRICE_PER_IMAGE` | `gemini.py` | Flat per-image fee for cost estimate |
+| `PRICES` | `gemini.py` | Per-image price by model and image size for cost estimate |
+| `STYLE_REFERENCE_INTRO` | `gemini.py` | Text that labels the reference images as style references |
 | `REPLICATE_MODEL` | `replicate.py` | Default Replicate model ID |
 | `REPLICATE_UPSCALER_MODEL` | `common.py` | Default upscaler model ID (shared) |
 | `PRICE_PER_IMAGE` | `replicate.py` | Per-image generation cost estimate |
@@ -113,16 +115,17 @@ justfile  — recipes: build, push, release, gemini-draw, or-draw
 
 - Uses `client.models.generate_content()` with `response_modalities=["IMAGE", "TEXT"]`
 - System prompt passed via `GenerateContentConfig.system_instruction`
-- Output resolution is fixed by the model (~1360×768 for most Gemini image models)
+- Default model: `gemini-nano-banana-3` (Nano Banana 3, paid tier only)
+- `aspect_ratio` and `image_size` are passed as `ImageConfig` API parameters, not as prompt text. `--image-size` (`-s`, env `GEMINI_IMAGE_SIZE`) sets the native resolution: `1K` (1344×756 at 16:9 on Nano Banana 3), `2K`, `4K`, `8K` (Nano Banana 3 only)
+- **Reference images** are preceded by a text part (`STYLE_REFERENCE_INTRO`) that tells the model they are style references, not content to copy — without it the model has to guess their purpose and drifts from the style
 - **Output format is JPEG**: the Gemini image API returns JPEG bytes, so the file extension is derived from the actual image content (magic bytes), not from the YAML `filename`. A YAML `filename` ending in `.png` therefore yields a `.jpg` file. The upscaler returns PNG, which is re-encoded back to JPEG so generated and upscaled files share the same `.jpg` format. The skip/idempotency check matches the base name against any of `.jpg`/`.jpeg`/`.png`.
-- `--aspect-ratio` is a text hint to the model, not an API parameter
 - **Upscaling pipeline**: same as replicate-draw; requires `REPLICATE_API_TOKEN` / `--upscaler-token` in env
-- **`--width` / `--height`**: trigger upscaling via Replicate when the generated image is smaller than the target
+- **`--width` / `--height`**: trigger upscaling via Replicate when the generated image is smaller than the target; prefer `--image-size` where the native resolution suffices
 - **`--upscaler-model`** (`-u`): Replicate upscaler model ID (env: `REPLICATE_UPSCALER_MODEL`)
 - **`--upscaler-token`**: Replicate API token for upscaling (env: `REPLICATE_API_TOKEN`)
 - **`--debug`**: print raw API request and response (binary blobs truncated)
 - **`allow_text`**: per-image YAML key; when `true`, replaces the hardcoded "no text/symbols" constraint with an explicit allowance — use for images that require mathematical symbols or labels
-- Per-image `aspect_ratio`, `width`, `height`, `upscaler_model`, `reference_images`, `temperature`, and `allow_text` keys in YAML extend/override CLI defaults
+- Per-image `aspect_ratio`, `image_size`, `width`, `height`, `upscaler_model`, `reference_images`, `temperature`, and `allow_text` keys in YAML extend/override CLI defaults
 
 ### replicate-draw
 

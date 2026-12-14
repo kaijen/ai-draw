@@ -111,8 +111,9 @@ replicate-draw -f prompts.yaml -d output/ --width 1920 --height 1080
 | `--input-yaml` | `-f` | required | | Path to prompts YAML file |
 | `--output-dir` | `-d` | `output` | | Directory for generated images |
 | `--global-temp` | `-t` | `0.3` | | Default generation temperature |
-| `--model` | `-m` | `gemini-2.5-flash-preview-04-17` | `GEMINI_MODEL` | Model name |
-| `--aspect-ratio` | `-a` | `16:9` | | Aspect ratio hint (text prompt) |
+| `--model` | `-m` | `gemini-nano-banana-3` | `GEMINI_MODEL` | Model name |
+| `--aspect-ratio` | `-a` | `16:9` | | Output aspect ratio (API parameter) |
+| `--image-size` | `-s` | `1K` | `GEMINI_IMAGE_SIZE` | Native resolution: `1K`, `2K`, `4K`, `8K` (8K only on Nano Banana 3) |
 | `--width` | `-W` | | | Target width in pixels — triggers upscaling if image is smaller |
 | `--height` | `-H` | | | Target height in pixels — triggers upscaling if image is smaller |
 | `--upscaler-model` | `-u` | `nightmareai/real-esrgan` | `REPLICATE_UPSCALER_MODEL` | Upscaler model ID |
@@ -146,6 +147,7 @@ images:
     # gemini-draw options
     temperature: 0.2                  # optional, overrides --global-temp
     allow_text: false                 # optional; true = permit text/symbols in image
+    image_size: "2K"                  # optional, overrides --image-size
     reference_images:                 # optional, paths relative to the YAML file
       - "ref/style.png"
 

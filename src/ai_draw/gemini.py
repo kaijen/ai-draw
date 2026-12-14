@@ -14,10 +14,33 @@ from ai_draw.common import (
     clean_multiline_string, safe_makedirs, run_upscale,
 )
 
-PRICE_PER_IMAGE = 0.003
+GEMINI_MODEL = "gemini-nano-banana-3"
 
-GEMINI_MODEL = "gemini-2.5-flash-preview-04-17"
+IMAGE_SIZES = ("1K", "2K", "4K", "8K")
 
+# USD per generated image (paid tier, standard), by model and image_size.
+# Source: Gemini API pricing page, December 2026.
+PRICES = {
+    "gemini-nano-banana-3":   {"1K": 0.0336, "2K": 0.0504, "4K": 0.113, "8K": 0.3402},
+    "gemini-nano-banana-2.1": {"1K": 0.0336, "2K": 0.0504, "4K": 0.113},
+    "gemini-3-pro-image":     {"1K": 0.134, "2K": 0.134, "4K": 0.24},
+    "gemini-3.1-flash-image": {"1K": 0.067, "2K": 0.101, "4K": 0.151},
+}
+DEFAULT_PRICE = 0.04  # fallback for models or sizes not listed above
+
+
+def _price(model: str, image_size: str) -> float:
+    return PRICES.get(model.removeprefix("models/"), {}).get(image_size, DEFAULT_PRICE)
+
+
+STYLE_REFERENCE_INTRO = (
+    "The following {n} image(s) are STYLE REFERENCES. Draw the new image in exactly "
+    "their visual style: same line weight and stroke character, same way of drawing "
+    "figures (heads, faces, bodies, limbs), same shading technique, same colour "
+    "palette and use of the accent colour, and the same low level of detail. Do not "
+    "add costumes, props, textures or realism the references do not have. Do not copy "
+    "their content or composition."
+)
 
 _SNIPPET = 12  # bytes to show at each end of a binary blob
 
@@ -118,7 +141,8 @@ def _debug_response(response) -> None:
 def run_generation(client, model_name, system_instruction, prompt, output_path,
                    reference_images: list[str] | None = None,
                    aspect_ratio: str = "16:9", temp: float = 0.3,
-                   allow_text: bool = False, debug: bool = False):
+                   allow_text: bool = False, image_size: str = "1K",
+                   debug: bool = False):
     base = os.path.splitext(output_path)[0]
     existing = _find_existing(base)
     if existing:
@@ -127,23 +151,28 @@ def run_generation(client, model_name, system_instruction, prompt, output_path,
 
     safe_makedirs(output_path)
 
-    parts: list = []
+    ref_parts = []
     for ref_path in (reference_images or []):
         if os.path.exists(ref_path):
-            parts.append(_image_part(ref_path))
+            ref_parts.append(_image_part(ref_path))
         else:
             click.secho(f"   Warning: reference image not found: {ref_path}", fg="yellow")
 
+    parts: list = []
+    if ref_parts:
+        # Without this label the model has to guess what the images are for
+        parts.append(types.Part.from_text(text=STYLE_REFERENCE_INTRO.format(n=len(ref_parts))))
+        parts.extend(ref_parts)
+
     # Embed hard constraints directly in the user turn so the model cannot ignore them
+    # Aspect ratio and size are API parameters (image_config), not prompt text
     text_rule = (
-        "2. Symbols, mathematical operators, and labels ARE allowed and required as described."
+        "Symbols, mathematical operators, and labels ARE allowed and required as described."
         if allow_text else
-        "2. ABSOLUTELY NO text, letters, digits, symbols, or writing of any kind in the image."
+        "ABSOLUTELY NO text, letters, digits, symbols, or writing of any kind in the image."
     )
     user_text = (
-        f"STRICT REQUIREMENTS — violating any of these invalidates the image:\n"
-        f"1. Output aspect ratio: {aspect_ratio} (exact, no cropping).\n"
-        f"{text_rule}\n\n"
+        f"STRICT REQUIREMENT — violating it invalidates the image: {text_rule}\n\n"
         f"Subject: {clean_multiline_string(prompt)}"
     )
     parts.append(types.Part.from_text(text=user_text))
@@ -162,6 +191,10 @@ def run_generation(client, model_name, system_instruction, prompt, output_path,
                 system_instruction=system_instruction,  # preserve newlines for readability
                 temperature=temp,
                 response_modalities=["IMAGE", "TEXT"],
+                image_config=types.ImageConfig(
+                    aspect_ratio=aspect_ratio,
+                    image_size=image_size,
+                ),
             ),
         )
         if debug:
@@ -172,7 +205,7 @@ def run_generation(client, model_name, system_instruction, prompt, output_path,
                     actual_path = base + _ext_for_data(part.inline_data.data)
                     with open(actual_path, "wb") as f:
                         f.write(part.inline_data.data)
-                    return PRICE_PER_IMAGE, actual_path
+                    return _price(model_name, image_size), actual_path
     except Exception as e:
         click.secho(f"   Error: {e}", fg="red")
     return 0.0, None
@@ -184,7 +217,8 @@ def run_generation(client, model_name, system_instruction, prompt, output_path,
 @click.option("--output-dir", "-d", default="output", show_default=True, help="Output directory for generated images.")
 @click.option("--global-temp", "-t", type=float, default=0.3, show_default=True, help="Default generation temperature.")
 @click.option("--model", "-m", envvar="GEMINI_MODEL", default=GEMINI_MODEL, show_default=True, help="Gemini model name.")
-@click.option("--aspect-ratio", "-a", default="16:9", show_default=True, help="Aspect ratio hint passed to the model, e.g. 16:9 or 9:16.")
+@click.option("--aspect-ratio", "-a", default="16:9", show_default=True, help="Output aspect ratio passed to the API, e.g. 16:9, 9:16, 1:1, 21:9.")
+@click.option("--image-size", "-s", envvar="GEMINI_IMAGE_SIZE", type=click.Choice(IMAGE_SIZES), default="1K", show_default=True, help="Native output resolution (1K ≈ 1344px long side at 16:9; 8K only on gemini-nano-banana-3).")
 @click.option("--width", "-W", type=int, default=None, help="Target width in pixels. Triggers upscaling via Replicate if the generated image is smaller.")
 @click.option("--height", "-H", type=int, default=None, help="Target height in pixels. Triggers upscaling via Replicate if the generated image is smaller.")
 @click.option("--upscaler-model", "-u", envvar="REPLICATE_UPSCALER_MODEL", default=REPLICATE_UPSCALER_MODEL, show_default=True, help="Replicate upscaler model ID.")
@@ -193,7 +227,7 @@ def run_generation(client, model_name, system_instruction, prompt, output_path,
 @click.option("--system-prompt-file", "-p", envvar="GEMINI_SYSTEM_PROMPT_FILE", type=click.Path(exists=True), help="Path to a text file that replaces the built-in system prompt.")
 @click.option("--debug", is_flag=True, default=False, help="Print raw API request and response (binary blobs truncated).")
 @click.option("--upscale-only", is_flag=True, default=False, help="Skip generation; upscale already-existing output images only. Requires --width and/or --height.")
-def main(api_key, input_yaml, output_dir, global_temp, model, aspect_ratio,
+def main(api_key, input_yaml, output_dir, global_temp, model, aspect_ratio, image_size,
          width, height, upscaler_model, upscaler_token, reference_images, system_prompt_file, debug, upscale_only):
     """Generate images using the Gemini API from a YAML prompt file."""
     if len(reference_images) == 1 and "," in reference_images[0]:
@@ -241,6 +275,7 @@ def main(api_key, input_yaml, output_dir, global_temp, model, aspect_ratio,
                 final_output_path, all_refs, current_ratio,
                 item.get("temperature", global_temp),
                 item.get("allow_text", False),
+                item.get("image_size", image_size),
                 debug=debug,
             )
             if cost > 0:
