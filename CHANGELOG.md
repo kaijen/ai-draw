@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - gemini-draw silently ignored reference images (env var not wired, images not sent in the same user turn as the prompt)
 - gemini-draw saved JPEG data under a `.png` name; files now get the extension of their actual format (`.jpg`)
 - Docker Compose service, just recipe and shell wrappers still called the removed `or-draw`
+- Docker image build failed: the publish workflow did not pass the version, the default `dev` is no valid version, and `README.md` was missing from the build
 
 ## [0.0.1] - 2026-03-12
 
