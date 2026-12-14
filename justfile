@@ -29,6 +29,6 @@ release: build
 gemini-draw *ARGS:
     {{compose}} run --rm gemini-draw {{ARGS}}
 
-# Run or-draw via Docker
-or-draw *ARGS:
-    {{compose}} run --rm or-draw {{ARGS}}
+# Run replicate-draw via Docker
+replicate-draw *ARGS:
+    {{compose}} run --rm replicate-draw {{ARGS}}

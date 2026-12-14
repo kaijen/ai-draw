@@ -4,7 +4,7 @@
 #
 # Usage (run from the project root):
 #   gemini-draw -f prompts.yaml -r ref.png -d output/
-#   or-draw     -f prompts.yaml -d output/
+#   replicate-draw -f prompts.yaml -d output/
 
 AIDRAW_DIR="/absoluter/pfad/zu/ai-draw"  # <-- adjust this path
 
@@ -13,7 +13,7 @@ gemini-draw() {
         run --rm gemini-draw "$@"
 }
 
-or-draw() {
+replicate-draw() {
     docker compose -f "$AIDRAW_DIR/docker/docker-compose.yml" \
-        run --rm or-draw "$@"
+        run --rm replicate-draw "$@"
 }
