@@ -8,6 +8,7 @@
 #
 # gemini-draw only:
 #   temperature       – optional, overrides --global-temp (default: 0.3)
+#   image_size        – optional, 1K/2K/4K/8K, overrides --image-size (default: 1K)
 #   reference_images  – optional list of reference images relative to this YAML file
 #                       (overrides --reference-images for this image)
 #
