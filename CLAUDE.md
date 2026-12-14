@@ -101,7 +101,7 @@ justfile  — recipes: build, push, release, gemini-draw, or-draw
 | Constant | File | Purpose |
 |---|---|---|
 | `GEMINI_MODEL` | `gemini.py` | Default Gemini model ID |
-| `PRICES` | `gemini.py` | Per-image price by model and image size for cost estimate |
+| `TOKEN_PRICES` | `gemini.py` | USD per 1M tokens (input, text + thinking, image output) per model; costs are computed from the reported token usage |
 | `STYLE_REFERENCE_INTRO` | `gemini.py` | Text that labels the reference images as style references |
 | `REPLICATE_MODEL` | `replicate.py` | Default Replicate model ID |
 | `REPLICATE_UPSCALER_MODEL` | `common.py` | Default upscaler model ID (shared) |
@@ -124,6 +124,7 @@ justfile  — recipes: build, push, release, gemini-draw, or-draw
 - **`--upscaler-model`** (`-u`): Replicate upscaler model ID (env: `REPLICATE_UPSCALER_MODEL`)
 - **`--upscaler-token`**: Replicate API token for upscaling (env: `REPLICATE_API_TOKEN`)
 - **`--debug`**: print raw API request and response (binary blobs truncated)
+- **Costs**: computed from `usage_metadata` of each response (input, thinking, text and image tokens × `TOKEN_PRICES`), printed per image and as a breakdown at the end. Thinking tokens vary per request (a few hundred to ~2,000), so the same prompt can cost differently. A model missing from `TOKEN_PRICES` shows token counts and "unknown" instead of a guessed amount. Replicate upscaling stays a flat estimate.
 - **`allow_text`**: per-image YAML key; when `true`, replaces the hardcoded "no text/symbols" constraint with an explicit allowance — use for images that require mathematical symbols or labels
 - Per-image `aspect_ratio`, `image_size`, `width`, `height`, `upscaler_model`, `reference_images`, `temperature`, and `allow_text` keys in YAML extend/override CLI defaults
 

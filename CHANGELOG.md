@@ -11,7 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - gemini-draw: default model is now `gemini-nano-banana-3`; the old default `gemini-2.5-flash-preview-04-17` is no longer available
 - gemini-draw: aspect ratio is passed as an API parameter (`ImageConfig`) instead of a prompt hint
 - gemini-draw: reference images are explicitly labeled as style references in the request
-- gemini-draw: cost estimate uses per-model, per-size prices instead of a flat fee
+- gemini-draw: costs are computed from the token usage the API reports (input, thinking, text and image output) instead of a flat per-image fee, shown per image and as a breakdown at the end; models without known prices show token counts only
+- Requires `google-genai>=3.9`
 
 ### Added
 - gemini-draw: `--image-size` / `-s` (env `GEMINI_IMAGE_SIZE`, per-image `image_size`) for native 1K/2K/4K/8K output
